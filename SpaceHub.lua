@@ -586,9 +586,9 @@ local function startFlying()
     local flightHRP = HRP
     local flightHumanoid = Humanoid
 
-    -- Keep the character facing exactly the direction it had when Fly started.
-    local lockedRotation = flightHRP.CFrame.Rotation
-
+    -- The character will rotate toward the direction the camera is pointing.
+    -- We keep AutoRotate disabled so Roblox's default character rotation
+    -- does not fight the custom flight orientation.
     flightHumanoid.AutoRotate = false
     flightHumanoid.PlatformStand = true
 
@@ -644,9 +644,6 @@ local function startFlying()
             return
         end
 
-        -- Hard-lock the orientation without changing the camera.
-        orientation.CFrame = lockedRotation
-
         local camera = workspace.CurrentCamera
         if not camera then
             velocity.VectorVelocity = Vector3.zero
@@ -656,7 +653,21 @@ local function startFlying()
         local look = camera.CFrame.LookVector
         local right = camera.CFrame.RightVector
 
-        local forward = Vector3.new(look.X, 0, look.Z)
+        -- Rotate the character toward the camera's horizontal direction.
+        -- We ignore the camera's vertical pitch so the body does not tilt
+        -- forward/backward while looking up or down.
+        local cameraForward = Vector3.new(look.X, 0, look.Z)
+
+        if cameraForward.Magnitude > 0.001 then
+            cameraForward = cameraForward.Unit
+            orientation.CFrame = CFrame.lookAt(
+                Vector3.zero,
+                cameraForward,
+                Vector3.yAxis
+            )
+        end
+
+        local forward = cameraForward
         local strafe = Vector3.new(right.X, 0, right.Z)
 
         if forward.Magnitude > 0 then
