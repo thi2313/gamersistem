@@ -2165,46 +2165,29 @@ local function getBestTarget(
     local bestTarget = nil
     local bestScore = math.huge
 
+    -- The target modes are exclusive. Players mode must never inspect
+    -- the NPC cache, even if a stale configuration briefly enables both.
     if aimbotOnlyPlayers then
-        for _, player in ipairs(
-            Players:GetPlayers()
-        ) do
-            local score =
-                getPlayerTargetScore(
-                    player,
-                    camera,
-                    forLock
-                )
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Parent == Players then
+                local score = getPlayerTargetScore(player, camera, forLock)
 
-            if score
-                and score < bestScore then
-                bestScore = score
-
-                bestTarget = {
-                    Type = "Player",
-                    Object = player,
-                    Character =
-                        player.Character
-                }
+                if score and score < bestScore then
+                    bestScore = score
+                    bestTarget = {
+                        Type = "Player",
+                        Object = player,
+                        Character = player.Character
+                    }
+                end
             end
         end
-    end
+    elseif aimbotOnlyEntities then
+        for _, entity in ipairs(getEntityModels()) do
+            local score = getEntityTargetScore(entity, camera, forLock)
 
-    if aimbotOnlyEntities then
-        for _, entity in ipairs(
-            getEntityModels()
-        ) do
-            local score =
-                getEntityTargetScore(
-                    entity,
-                    camera,
-                    forLock
-                )
-
-            if score
-                and score < bestScore then
+            if score and score < bestScore then
                 bestScore = score
-
                 bestTarget = {
                     Type = "Entity",
                     Object = entity,
@@ -2228,6 +2211,11 @@ local function isAimbotTargetValid(target)
     end
 
     if target.Type == "Player" then
+        -- A player target is valid only while Players mode is selected.
+        if not aimbotOnlyPlayers then
+            return false
+        end
+
         local player = target.Object
 
         if player == LocalPlayer
@@ -2242,12 +2230,17 @@ local function isAimbotTargetValid(target)
             and player.Team == LocalPlayer.Team then
             return false
         end
-    else
-        if Players:GetPlayerFromCharacter(
-            target.Character
-        ) then
+    elseif target.Type == "Entity" then
+        -- Likewise, never preserve an NPC lock while Players mode is active.
+        if not aimbotOnlyEntities then
             return false
         end
+
+        if Players:GetPlayerFromCharacter(target.Character) then
+            return false
+        end
+    else
+        return false
     end
 
     local humanoid =
@@ -2495,31 +2488,24 @@ GameTab:CreateToggle({
     Flag = "AimbotOnlyPlayers",
 
     Callback = function(enabled)
+        aimbotOnlyPlayers = enabled
 
-        aimbotOnlyPlayers =
-            enabled
+        -- Switching either way invalidates cached targets and Aim Lock.
+        clearAimbotLock()
+        currentAimbotTarget = nil
+        nextTargetSearch = 0
 
-        if not aimbotLocked then
-            currentAimbotTarget = nil
-        end
-
-        nextTargetSearch =
-            0
-
-        -- Only one mode can be active.
         if enabled then
+            aimbotOnlyEntities = false
 
-            clearAimbotLock()
-
-            aimbotOnlyEntities =
-                false
-
+            -- Keep Rayfield's visual toggle synchronized when possible;
+            -- the internal target filter does not depend on this call.
             pcall(function()
-
-                Rayfield.Flags[
-                    "AimbotOnlyEntities"
-                ]:Set(false)
-
+                local flag = Rayfield.Flags
+                    and Rayfield.Flags["AimbotOnlyEntities"]
+                if flag and flag.Set then
+                    flag:Set(false)
+                end
             end)
         end
     end
@@ -2538,34 +2524,23 @@ GameTab:CreateToggle({
     Flag = "AimbotOnlyEntities",
 
     Callback = function(enabled)
+        aimbotOnlyEntities = enabled
 
-        aimbotOnlyEntities =
-            enabled
-
-        if not aimbotLocked then
-            currentAimbotTarget = nil
-        end
-
-        nextTargetSearch =
-            0
+        clearAimbotLock()
+        currentAimbotTarget = nil
+        nextTargetSearch = 0
 
         if enabled then
-
-            clearAimbotLock()
-
-            -- Only initialize the entity cache
-            -- when the user actually needs it.
+            -- Build the NPC cache only when NPC mode is actually selected.
             initializeEntityCache()
-
-            aimbotOnlyPlayers =
-                false
+            aimbotOnlyPlayers = false
 
             pcall(function()
-
-                Rayfield.Flags[
-                    "AimbotOnlyPlayers"
-                ]:Set(false)
-
+                local flag = Rayfield.Flags
+                    and Rayfield.Flags["AimbotOnlyPlayers"]
+                if flag and flag.Set then
+                    flag:Set(false)
+                end
             end)
         end
     end
@@ -3723,10 +3698,24 @@ LocalPlayer.CharacterAdded:Connect(
 --//======================================================
 
 pcall(function()
-
     Rayfield:LoadConfiguration()
-
 end)
+
+-- Resolve conflicting legacy settings deterministically: Players wins.
+-- This also prevents stale NPC locks from surviving a configuration load.
+if aimbotOnlyPlayers and aimbotOnlyEntities then
+    aimbotOnlyEntities = false
+    pcall(function()
+        local flag = Rayfield.Flags
+            and Rayfield.Flags["AimbotOnlyEntities"]
+        if flag and flag.Set then
+            flag:Set(false)
+        end
+    end)
+end
+
+clearAimbotLock()
+nextTargetSearch = 0
 
 -- Configuration loading can invoke slider callbacks. Keep the game's native
 -- HipHeight instead of silently restoring an incompatible saved value.
